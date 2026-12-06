@@ -49,7 +49,7 @@ export default function ReportPage() {
       {report.hosts.map((h) => (
         <div key={h.ip}>
           <h2 className="mono">{h.ip}</h2>
-          {h.ports.map((p) => <PortCard key={p.port} p={p} />)}
+          {h.ports.map((p) => <PortCard key={`${p.port}/${p.protocol}`} p={p} />)}
         </div>
       ))}
     </section>
@@ -60,7 +60,7 @@ function PortCard({ p }: { p: PortReport }) {
   const { t } = useI18n()
   const shown = p.vulnerabilities.slice(0, MAX_CVES)
   return (
-    <article className="card port" id={`port-${p.port}`}>
+    <article className="card port" id={`port-${p.port}-${p.protocol}`}>
       <header>
         <h3 className="mono">{p.port}/{p.protocol}</h3>
         <span>{p.service?.name ?? 'unknown'} · {productLabel(p)}</span>

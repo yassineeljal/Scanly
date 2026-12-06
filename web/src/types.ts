@@ -17,9 +17,17 @@ export interface Service {
   cpe: string | null
 }
 
+export interface OsGuess {
+  family: string
+  confidence: 'low' | 'medium' | 'high'
+  evidence: string[]
+}
+
 export interface PortReport {
   port: number
   protocol: string
+  /** Absent in reports stored before UDP support: treat as 'open'. */
+  state?: 'open' | 'open|filtered'
   banner: string | null
   service: Service | null
   vulnerabilities: Vulnerability[]
@@ -28,12 +36,14 @@ export interface PortReport {
 
 export interface HostReport {
   ip: string
+  os?: OsGuess
   ports: PortReport[]
 }
 
 export interface Summary {
   hosts_with_open_ports: number
   open_ports: number
+  open_filtered_ports?: number
   vulnerabilities: number
   by_severity: Record<Exclude<Severity, 'unknown'>, number> & { unknown: number }
   services: Record<string, number>
@@ -73,5 +83,5 @@ export interface LabTarget {
 export type ScanEvent =
   | { type: 'started'; probes: number }
   | { type: 'progress'; done: number; total: number }
-  | { type: 'port_open'; ip: string; port: number }
+  | { type: 'port_open'; ip: string; port: number; protocol?: string }
   | { type: 'port_details'; ip: string; details: PortReport }

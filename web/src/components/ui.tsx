@@ -30,9 +30,9 @@ export function PortsTable({ ports, reportId }: { ports: PortReport[]; reportId?
           {ports.map((p) => {
             const top = topSeverity(p)
             return (
-              <tr key={p.port}>
+              <tr key={`${p.port}/${p.protocol}`}>
                 <td className="mono">
-                  {reportId ? <Link to={`/report/${reportId}#port-${p.port}`}>{p.port}/{p.protocol}</Link> : `${p.port}/${p.protocol}`}
+                  {reportId ? <Link to={`/report/${reportId}#port-${p.port}-${p.protocol}`}>{p.port}/{p.protocol}</Link> : `${p.port}/${p.protocol}`}
                 </td>
                 <td>{p.service?.name ?? '-'}</td>
                 <td className="mono">{p.service?.product ? productLabel(p) : (p.service?.version ?? '-')}</td>

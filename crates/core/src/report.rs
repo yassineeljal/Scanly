@@ -48,10 +48,37 @@ pub struct Vulnerability {
     pub url: String,
 }
 
+/// `open` = answered; `open|filtered` = UDP port that stayed silent.
+pub const STATE_OPEN: &str = "open";
+pub const STATE_OPEN_FILTERED: &str = "open|filtered";
+
+fn default_state() -> String {
+    STATE_OPEN.into()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+/// Operating-system guess derived from a SYN-ACK (TTL, window, TCP options).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OsGuess {
+    pub family: String,
+    pub confidence: Confidence,
+    pub evidence: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PortReport {
     pub port: u16,
     pub protocol: String,
+    /// Absent in reports written before UDP support: those are all `open`.
+    #[serde(default = "default_state")]
+    pub state: String,
     pub banner: Option<String>,
     pub service: Option<Service>,
     pub vulnerabilities: Vec<Vulnerability>,
@@ -69,6 +96,8 @@ impl PortReport {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostReport {
     pub ip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub os: Option<OsGuess>,
     pub ports: Vec<PortReport>,
 }
 
@@ -84,7 +113,10 @@ pub struct SeverityCounts {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Summary {
     pub hosts_with_open_ports: usize,
+    /// Ports that answered. `open|filtered` UDP ports are counted separately.
     pub open_ports: usize,
+    #[serde(default)]
+    pub open_filtered_ports: usize,
     pub vulnerabilities: usize,
     pub by_severity: SeverityCounts,
     /// Service name → number of open ports running it.
@@ -94,9 +126,13 @@ pub struct Summary {
 impl Summary {
     pub fn compute(hosts: &[HostReport]) -> Self {
         let mut s = Summary::default();
-        for host in hosts.iter().filter(|h| !h.ports.is_empty()) {
+        for host in hosts.iter().filter(|h| h.ports.iter().any(|p| p.state == STATE_OPEN)) {
             s.hosts_with_open_ports += 1;
             for p in &host.ports {
+                if p.state != STATE_OPEN {
+                    s.open_filtered_ports += 1;
+                    continue;
+                }
                 s.open_ports += 1;
                 let name = p.service.as_ref().map_or("unknown", |svc| svc.name.as_str());
                 *s.services.entry(name.to_owned()).or_default() += 1;
@@ -142,7 +178,7 @@ impl Report {
         hosts.retain(|h| !h.ports.is_empty());
         hosts.sort_by_key(|h| h.ip.parse::<std::net::IpAddr>().ok());
         for h in &mut hosts {
-            h.ports.sort_by_key(|p| p.port);
+            h.ports.sort_by(|a, b| (a.port, &a.protocol).cmp(&(b.port, &b.protocol)));
         }
         let summary = Summary::compute(&hosts);
         Self { id: None, target: target.into(), ports: ports.into(), started_at, duration_ms, hosts, summary }
@@ -193,16 +229,18 @@ mod tests {
         let hosts = vec![
             HostReport {
                 ip: "10.0.0.2".into(),
+                os: None,
                 ports: vec![PortReport {
                     port: 22,
                     protocol: "tcp".into(),
+                    state: STATE_OPEN.into(),
                     banner: None,
                     service: Some(ssh),
                     vulnerabilities: vec![vuln("A", 9.8), vuln("B", 5.0), vuln("C", 5.1)],
                     lookup_error: None,
                 }],
             },
-            HostReport { ip: "10.0.0.3".into(), ports: vec![] },
+            HostReport { ip: "10.0.0.3".into(), os: None, ports: vec![] },
         ];
         let s = Summary::compute(&hosts);
         assert_eq!((s.hosts_with_open_ports, s.open_ports, s.vulnerabilities), (1, 1, 3));
@@ -217,5 +255,19 @@ mod tests {
         assert!(json.contains("1970-01-01T00:00:00Z"));
         let back: Report = serde_json::from_str(&json).unwrap();
         assert_eq!(back.target, "127.0.0.1");
+    }
+
+    /// Reports stored before UDP/OS support have no `state`, `os` or `open_filtered_ports`.
+    #[test]
+    fn old_format_reports_still_parse() {
+        let old = r#"{"id":"x","target":"127.0.0.1","ports":"22","started_at":"2026-12-06T22:44:13.249698Z",
+          "duration_ms":5,"hosts":[{"ip":"127.0.0.1","ports":[{"port":22,"protocol":"tcp","banner":null,
+          "service":null,"vulnerabilities":[]}]}],
+          "summary":{"hosts_with_open_ports":1,"open_ports":1,"vulnerabilities":0,
+          "by_severity":{"critical":0,"high":0,"medium":0,"low":0,"unknown":0},"services":{}}}"#;
+        let r: Report = serde_json::from_str(old).unwrap();
+        assert_eq!(r.hosts[0].ports[0].state, STATE_OPEN);
+        assert!(r.hosts[0].os.is_none());
+        assert_eq!(r.summary.open_filtered_ports, 0);
     }
 }

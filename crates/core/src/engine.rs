@@ -33,7 +33,7 @@ pub struct ScanRequest {
 pub enum Event {
     Started { probes: usize },
     Progress { done: usize, total: usize },
-    PortOpen { ip: String, port: u16 },
+    PortOpen { ip: String, port: u16, protocol: String },
     PortDetails { ip: String, details: PortReport },
 }
 
@@ -51,7 +51,11 @@ pub async fn run(req: ScanRequest, cve: Option<Arc<CveClient>>, mut on_event: im
     let open = scanner::scan_tcp(&req.targets, &req.ports, &req.config, |probe| {
         done += 1;
         if probe.open {
-            on_event(Event::PortOpen { ip: probe.addr.ip().to_string(), port: probe.addr.port() });
+            on_event(Event::PortOpen {
+                ip: probe.addr.ip().to_string(),
+                port: probe.addr.port(),
+                protocol: "tcp".into(),
+            });
         }
         if done.is_multiple_of(step) || done == total {
             on_event(Event::Progress { done, total });
@@ -76,7 +80,7 @@ pub async fn run(req: ScanRequest, cve: Option<Arc<CveClient>>, mut on_event: im
     }
     drop(details);
 
-    let hosts = hosts.into_iter().map(|(ip, ports)| HostReport { ip: ip.to_string(), ports }).collect();
+    let hosts = hosts.into_iter().map(|(ip, ports)| HostReport { ip: ip.to_string(), os: None, ports }).collect();
     Report::new(req.target_label, req.ports_label, started_at, clock.elapsed().as_millis() as u64, hosts)
 }
 
@@ -99,6 +103,7 @@ async fn inspect(addr: SocketAddr, cfg: &ScanConfig, detect: bool, cve: Option<&
     PortReport {
         port: addr.port(),
         protocol: "tcp".into(),
+        state: crate::report::STATE_OPEN.into(),
         banner: raw.as_deref().map(banner::sanitize).filter(|b| !b.is_empty()),
         service,
         vulnerabilities,
