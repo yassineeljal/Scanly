@@ -1,0 +1,77 @@
+// Mirrors the Rust report schema (crates/core/src/report.rs). Keep in sync.
+export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'unknown'
+
+export interface Vulnerability {
+  id: string
+  score: number | null
+  severity: Severity
+  description: string
+  published: string | null
+  url: string
+}
+
+export interface Service {
+  name: string
+  product: string | null
+  version: string | null
+  cpe: string | null
+}
+
+export interface PortReport {
+  port: number
+  protocol: string
+  banner: string | null
+  service: Service | null
+  vulnerabilities: Vulnerability[]
+  lookup_error?: string
+}
+
+export interface HostReport {
+  ip: string
+  ports: PortReport[]
+}
+
+export interface Summary {
+  hosts_with_open_ports: number
+  open_ports: number
+  vulnerabilities: number
+  by_severity: Record<Exclude<Severity, 'unknown'>, number> & { unknown: number }
+  services: Record<string, number>
+}
+
+export interface Report {
+  id?: string
+  target: string
+  ports: string
+  started_at: string
+  duration_ms: number
+  hosts: HostReport[]
+  summary: Summary
+}
+
+export interface ScanSummary {
+  id: string
+  target_id: string | null
+  target: string
+  started_at: string
+  duration_ms: number
+  open_ports: number
+  vulnerabilities: number
+  critical: number
+  high: number
+  medium: number
+  low: number
+}
+
+export interface LabTarget {
+  id: string
+  label: string
+  ports: string
+}
+
+// Live events streamed by GET /api/scans/:id/events
+export type ScanEvent =
+  | { type: 'started'; probes: number }
+  | { type: 'progress'; done: number; total: number }
+  | { type: 'port_open'; ip: string; port: number }
+  | { type: 'port_details'; ip: string; details: PortReport }

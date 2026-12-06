@@ -1,0 +1,218 @@
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand};
+use comfy_table::presets::UTF8_FULL_CONDENSED;
+use comfy_table::{Cell, Color, ContentArrangement, Table};
+use indicatif::{ProgressBar, ProgressStyle};
+use scanly_core::report::{PortReport, Report, Severity};
+use scanly_core::target::{self, DEFAULT_PORTS};
+use scanly_core::{CveClient, Event, ScanConfig, ScanRequest};
+
+const LEGAL: &str = "Only scan machines you own or have written permission to test.";
+
+#[derive(Parser)]
+#[command(name = "scanly", version, about = "Port scanner with service detection and CVE matching", after_help = LEGAL)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Scan a host, a list of hosts or a CIDR network.
+    Scan(ScanArgs),
+}
+
+#[derive(Args)]
+struct ScanArgs {
+    /// IP, host name, CIDR block, or a comma separated mix (e.g. 192.168.1.0/24).
+    target: String,
+    /// Ports: `22,80,443`, `1-1024` or a mix.
+    #[arg(short, long, default_value = DEFAULT_PORTS)]
+    ports: String,
+    /// Maximum simultaneous connections.
+    #[arg(short, long, default_value_t = 500)]
+    concurrency: usize,
+    /// Connect timeout in milliseconds.
+    #[arg(short, long, default_value_t = 800)]
+    timeout: u64,
+    /// Skip banner grabbing and service detection (open ports only).
+    #[arg(long)]
+    no_services: bool,
+    /// Skip the CVE lookup.
+    #[arg(long)]
+    no_cve: bool,
+    /// Write the JSON report to this file.
+    #[arg(short, long)]
+    output: Option<PathBuf>,
+    /// Print the JSON report on stdout instead of tables.
+    #[arg(long)]
+    json: bool,
+    /// List every CVE found, not only the count per port.
+    #[arg(short = 'd', long)]
+    details: bool,
+    /// SQLite file caching NVD answers.
+    #[arg(long, env = "SCANLY_CACHE")]
+    cache: Option<PathBuf>,
+    /// NVD API key: raises the NVD rate limit from 5 to 50 requests per 30 s.
+    #[arg(long, env = "NVD_API_KEY", hide_env_values = true)]
+    nvd_api_key: Option<String>,
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .with_writer(std::io::stderr)
+        .init();
+    match Cli::parse().command {
+        Command::Scan(args) => scan(args).await,
+    }
+}
+
+async fn scan(args: ScanArgs) -> Result<()> {
+    let ports = target::parse_ports(&args.ports)?;
+    let targets = target::resolve_targets(&args.target).await?;
+
+    let config = ScanConfig { concurrency: args.concurrency, connect_timeout: Duration::from_millis(args.timeout) }
+        .fit_to_fd_limit();
+    if config.concurrency < args.concurrency {
+        eprintln!("note: concurrency lowered to {} (open-file limit)", config.concurrency);
+    }
+
+    let cve = if args.no_cve || args.no_services { None } else { Some(Arc::new(open_cache(&args).await?)) };
+
+    let show_ui = !args.json && std::io::stderr().is_terminal();
+    let bar = if show_ui { ProgressBar::new(0) } else { ProgressBar::hidden() };
+    bar.set_style(
+        ProgressStyle::with_template("{spinner:.cyan} {msg:<28} [{bar:30.cyan/blue}] {pos}/{len} ({eta})")?
+            .progress_chars("=> "),
+    );
+    bar.set_message("scanning");
+
+    let req = ScanRequest {
+        target_label: args.target.clone(),
+        targets,
+        ports_label: args.ports.clone(),
+        ports,
+        config,
+        detect_services: !args.no_services,
+    };
+
+    let mut open = 0usize;
+    let report = scanly_core::run(req, cve, |event| match event {
+        Event::Started { probes } => bar.set_length(probes as u64),
+        Event::Progress { done, .. } => bar.set_position(done as u64),
+        Event::PortOpen { .. } => {
+            open += 1;
+            bar.set_message(format!("scanning ({open} open)"));
+        }
+        Event::PortDetails { .. } => bar.set_message("identifying services"),
+    })
+    .await;
+    bar.finish_and_clear();
+
+    if let Some(path) = &args.output {
+        let json = serde_json::to_string_pretty(&report)?;
+        tokio::fs::write(path, json).await.with_context(|| format!("writing {}", path.display()))?;
+        eprintln!("report written to {}", path.display());
+    }
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print_report(&report, args.details);
+    }
+    Ok(())
+}
+
+async fn open_cache(args: &ScanArgs) -> Result<CveClient> {
+    let path = match &args.cache {
+        Some(p) => p.clone(),
+        None => {
+            let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            home.join(".cache").join("scanly").join("cve-cache.db")
+        }
+    };
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await.with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let url = format!("sqlite://{}", path.display());
+    Ok(CveClient::connect(&url, args.nvd_api_key.clone()).await?)
+}
+
+fn severity_color(s: Severity) -> Color {
+    match s {
+        Severity::Critical => Color::Magenta,
+        Severity::High => Color::Red,
+        Severity::Medium => Color::Yellow,
+        Severity::Low => Color::Green,
+        Severity::Unknown => Color::DarkGrey,
+    }
+}
+
+fn print_report(report: &Report, details: bool) {
+    println!("Scanly report for {} (ports {})", report.target, report.ports);
+    println!("Scanned in {:.2}s\n", report.duration_ms as f64 / 1000.0);
+
+    if report.hosts.is_empty() {
+        println!("No open ports found.");
+        return;
+    }
+
+    for host in &report.hosts {
+        println!("{}", host.ip);
+        let mut table = Table::new();
+        table
+            .load_style(UTF8_FULL_CONDENSED)
+            .set_content_arrangement(ContentArrangement::Dynamic)
+            .set_header(["PORT", "SERVICE", "PRODUCT", "VERSION", "CVEs", "TOP RISK"]);
+        for p in &host.ports {
+            table.add_row(port_row(p));
+        }
+        println!("{table}");
+
+        if details {
+            for p in host.ports.iter().filter(|p| !p.vulnerabilities.is_empty()) {
+                println!("\n  port {}:", p.port);
+                for v in p.vulnerabilities.iter().take(15) {
+                    let score = v.score.map_or("n/a".into(), |s| format!("{s:.1}"));
+                    println!("    {:<16} {:>4} {:<8} {}", v.id, score, v.severity.as_str(), v.url);
+                }
+                if p.vulnerabilities.len() > 15 {
+                    println!("    … and {} more", p.vulnerabilities.len() - 15);
+                }
+            }
+        }
+        for p in host.ports.iter().filter(|p| p.lookup_error.is_some()) {
+            println!("  ! port {}: CVE lookup failed ({})", p.port, p.lookup_error.as_deref().unwrap_or_default());
+        }
+        println!();
+    }
+
+    let s = &report.summary;
+    println!(
+        "{} open port(s) on {} host(s) · {} CVE(s): {} critical, {} high, {} medium, {} low",
+        s.open_ports, s.hosts_with_open_ports, s.vulnerabilities, s.by_severity.critical, s.by_severity.high,
+        s.by_severity.medium, s.by_severity.low
+    );
+}
+
+fn port_row(p: &PortReport) -> Vec<Cell> {
+    let svc = p.service.as_ref();
+    let risk = match p.highest_severity() {
+        Some(sev) => Cell::new(sev.as_str()).fg(severity_color(sev)),
+        None => Cell::new("-"),
+    };
+    vec![
+        Cell::new(format!("{}/{}", p.port, p.protocol)),
+        Cell::new(svc.map_or("unknown", |s| s.name.as_str())),
+        Cell::new(svc.and_then(|s| s.product.as_deref()).unwrap_or("-")),
+        Cell::new(svc.and_then(|s| s.version.as_deref()).unwrap_or("-")),
+        Cell::new(p.vulnerabilities.len()),
+        risk,
+    ]
+}
