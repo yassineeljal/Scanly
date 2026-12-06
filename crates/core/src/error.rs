@@ -14,6 +14,8 @@ pub enum Error {
     Db(#[from] sqlx::Error),
     #[error("invalid NVD response: {0}")]
     Nvd(String),
+    #[error("SYN scan is not available: {0}")]
+    SynUnavailable(String),
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

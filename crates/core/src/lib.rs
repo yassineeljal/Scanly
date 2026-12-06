@@ -7,9 +7,11 @@ pub mod diff;
 pub mod engine;
 pub mod error;
 pub mod fingerprint;
+pub mod osdetect;
 pub mod pdf;
 pub mod report;
 pub mod scanner;
+pub mod syn;
 pub mod target;
 pub mod udp;
 

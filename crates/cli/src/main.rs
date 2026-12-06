@@ -59,6 +59,9 @@ struct ScanArgs {
     /// Also scan UDP. Optional port list; defaults to common UDP services.
     #[arg(short, long, num_args = 0..=1, default_missing_value = udp::DEFAULT_UDP_PORTS, value_name = "PORTS")]
     udp: Option<String>,
+    /// Half-open SYN scan over raw sockets, with OS guessing. Linux and root only.
+    #[arg(short = 's', long)]
+    syn: bool,
     /// Skip the TCP scan (use with --udp).
     #[arg(long, requires = "udp")]
     no_tcp: bool,
@@ -112,6 +115,9 @@ async fn scan(args: ScanArgs) -> Result<()> {
     let udp_ports = args.udp.as_deref().map(target::parse_ports).transpose()?.unwrap_or_default();
     let targets = target::resolve_targets(&args.target).await?;
 
+    if args.syn {
+        scanly_core::syn::check(&targets)?;
+    }
     let config = ScanConfig {
         concurrency: args.concurrency,
         connect_timeout: Duration::from_millis(args.timeout),
@@ -142,6 +148,7 @@ async fn scan(args: ScanArgs) -> Result<()> {
         },
         ports,
         udp_ports,
+        syn: args.syn,
         config,
         detect_services: !args.no_services,
     };
@@ -217,6 +224,12 @@ fn print_report(report: &Report, details: bool) {
 
     for host in &report.hosts {
         println!("{}", host.ip);
+        if let Some(os) = &host.os {
+            println!("OS guess: {} ({:?} confidence)", os.family, os.confidence);
+            for e in &os.evidence {
+                println!("  - {e}");
+            }
+        }
         let mut table = Table::new();
         table
             .load_style(UTF8_FULL_CONDENSED)

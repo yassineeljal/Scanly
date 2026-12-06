@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::stream::{self, StreamExt};
 use serde::Serialize;
@@ -10,7 +10,9 @@ use time::OffsetDateTime;
 use crate::banner;
 use crate::cve::CveClient;
 use crate::fingerprint;
-use crate::report::{HostReport, PortReport, Report, STATE_OPEN, STATE_OPEN_FILTERED};
+use crate::osdetect;
+use crate::report::{HostReport, OsGuess, PortReport, Report, STATE_OPEN, STATE_OPEN_FILTERED};
+use crate::syn::{self, SynEvent};
 use crate::udp::{self, UdpState};
 use crate::scanner::{self, ScanConfig};
 
@@ -26,6 +28,8 @@ pub struct ScanRequest {
     pub ports_label: String,
     /// UDP ports to probe after the TCP scan; empty disables UDP.
     pub udp_ports: Vec<u16>,
+    /// Half-open scan over raw sockets (Linux, root). Also yields an OS guess per host.
+    pub syn: bool,
     pub config: ScanConfig,
     pub detect_services: bool,
 }
@@ -52,20 +56,55 @@ pub async fn run(req: ScanRequest, cve: Option<Arc<CveClient>>, mut on_event: im
 
     let step = (total / 200).max(1);
     let mut done = 0usize;
-    let open = scanner::scan_tcp(&req.targets, &req.ports, &req.config, |probe| {
-        done += 1;
-        if probe.open {
-            on_event(Event::PortOpen {
-                ip: probe.addr.ip().to_string(),
-                port: probe.addr.port(),
+    let mut os_by_host: BTreeMap<IpAddr, OsGuess> = BTreeMap::new();
+
+    let syn_open = if req.syn && !req.ports.is_empty() {
+        let wait = req.config.connect_timeout.max(Duration::from_millis(500));
+        let outcome = syn::scan_syn(&req.targets, &req.ports, wait, |event| match event {
+            SynEvent::Sent(n) => on_event(Event::Progress { done: *n, total }),
+            SynEvent::Hit(hit) => on_event(Event::PortOpen {
+                ip: hit.addr.ip().to_string(),
+                port: hit.addr.port(),
                 protocol: "tcp".into(),
-            });
+            }),
+        })
+        .await;
+        match outcome {
+            Ok(hits) => {
+                for hit in &hits {
+                    os_by_host.entry(hit.addr.ip()).or_insert_with(|| osdetect::guess(hit.ttl, hit.window, &hit.options));
+                }
+                done = tcp_total;
+                Some(hits.into_iter().map(|h| h.addr).collect::<Vec<_>>())
+            }
+            Err(e) => {
+                tracing::error!(error = %e, "SYN scan failed, falling back to a connect scan");
+                None
+            }
         }
-        if done.is_multiple_of(step) || done == total {
-            on_event(Event::Progress { done, total });
+    } else {
+        None
+    };
+
+    let open = match syn_open {
+        Some(open) => open,
+        None => {
+            scanner::scan_tcp(&req.targets, &req.ports, &req.config, |probe| {
+                done += 1;
+                if probe.open {
+                    on_event(Event::PortOpen {
+                        ip: probe.addr.ip().to_string(),
+                        port: probe.addr.port(),
+                        protocol: "tcp".into(),
+                    });
+                }
+                if done.is_multiple_of(step) || done == total {
+                    on_event(Event::Progress { done, total });
+                }
+            })
+            .await
         }
-    })
-    .await;
+    };
 
     let mut hosts: BTreeMap<IpAddr, Vec<PortReport>> = BTreeMap::new();
 
@@ -118,7 +157,7 @@ pub async fn run(req: ScanRequest, cve: Option<Arc<CveClient>>, mut on_event: im
     }
     drop(details);
 
-    let hosts = hosts.into_iter().map(|(ip, ports)| HostReport { ip: ip.to_string(), os: None, ports }).collect();
+    let hosts = hosts.into_iter().map(|(ip, ports)| HostReport { ip: ip.to_string(), os: os_by_host.remove(&ip), ports }).collect();
     Report::new(req.target_label, req.ports_label, started_at, clock.elapsed().as_millis() as u64, hosts)
 }
 
@@ -174,6 +213,7 @@ mod tests {
                 ports: vec![port],
                 ports_label: port.to_string(),
                 udp_ports: vec![],
+                syn: false,
                 config: ScanConfig::default(),
                 detect_services: true,
             },
