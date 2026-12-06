@@ -52,6 +52,19 @@ export default function ReportPage() {
       {report.hosts.map((h) => (
         <div key={h.ip}>
           <h2 className="mono">{h.ip}</h2>
+          {h.os && (
+            <details className="card os">
+              <summary>
+                {t('report.os')}: <strong>{h.os.family}</strong>{' '}
+                <span className="muted">({t('report.os.confidence', { level: t(`conf.${h.os.confidence}`) })})</span>
+              </summary>
+              <ul>
+                {h.os.evidence.map((e) => (
+                  <li key={e} className="mono">{e}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           {h.ports.map((p) => <PortCard key={`${p.port}/${p.protocol}`} p={p} />)}
         </div>
       ))}

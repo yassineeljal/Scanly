@@ -46,6 +46,10 @@ scanly scan <TARGET> [OPTIONS]
   -p, --ports <PORTS>     22,80,443 | 1-1024 | mixed            [default: 1-1024]
   -c, --concurrency <N>   Simultaneous connections              [default: 500]
   -t, --timeout <MS>      Connect timeout                       [default: 800]
+  -s, --syn               Half-open SYN scan + OS guess (Linux, root)
+  -u, --udp [PORTS]       Also scan UDP (default: common UDP services)
+      --no-tcp            Skip TCP (use with --udp)
+      --pdf <FILE>        Also write a printable PDF report
       --no-services       Open ports only, no banner grabbing
       --no-cve            Skip the NVD lookup
   -o, --output <FILE>     Write the JSON report to a file
@@ -58,6 +62,37 @@ scanly scan <TARGET> [OPTIONS]
 Without an NVD API key the public limit is 5 requests per 30 s, so a first scan of several versions takes a
 few seconds per service. Answers are cached for 7 days in SQLite. Request a free key at
 <https://nvd.nist.gov/developers/request-an-api-key>.
+
+### Bonus features
+
+**UDP scan** — `scanly scan 127.0.0.1 --udp 53,123,161 --no-tcp`. Sends a service specific probe (DNS, NTP, SNMP, SSDP,
+memcached) and classifies each port: `open` (a reply came back), closed (ICMP port unreachable, dropped from the report) or
+`open|filtered` (silence). Silence is ambiguous by nature, so those ports are reported separately and never counted as open.
+UDP is probed gently (64 at a time, one retry) because hosts rate-limit ICMP unreachable replies.
+
+**SYN scan and OS guess** — `sudo scanly scan <ip> --syn`. Sends raw SYN packets and reads the replies without ever
+completing a handshake. From each host's first SYN-ACK it guesses the OS from the IP TTL, the TCP window and the *order* of
+TCP options, and reports the evidence with a confidence level (`high` only when option order and TTL agree).
+Requirements and limits:
+
+* Linux only, root or `CAP_NET_RAW`, IPv4 only. macOS does not deliver TCP segments to raw sockets, so on a Mac run it in a Linux container:
+  ```sh
+  docker run --rm -v "$PWD":/src -w /src -v scanly-target:/target -e CARGO_TARGET_DIR=/target rust:1 cargo build -p scanly-cli
+  docker run --rm --network scanly-lab_default -v scanly-target:/target rust:1 /target/debug/scanly scan <lab-container-ip> --syn -p 1-1024
+  ```
+* Scan container IPs directly. Through Docker Desktop's published ports (`127.0.0.1:8081`) the SYN-ACK comes from the host proxy, so the OS guess would describe the proxy, not the service.
+* The OS guess is a heuristic: NAT, proxies and tuned stacks distort it. A connect scan cannot do it at all, since it sees neither TTL nor TCP options.
+
+**Compare scans** — `scanly diff old.json new.json` lists newly opened and closed ports, service/version changes and new or
+resolved CVEs. It exits with status `2` when a port opened or a new high/critical CVE appeared, so it works from cron or CI:
+
+```sh
+scanly scan 192.168.1.10 -o monday.json   # ... a week later ...
+scanly scan 192.168.1.10 -o monday2.json && scanly diff monday.json monday2.json || echo "ALERT"
+```
+
+**PDF export** — `scanly scan … --pdf report.pdf`, `scanly pdf report.json report.pdf`, or the *Download PDF* button on the site.
+The renderer is a small hand-written PDF writer (standard Courier font, no dependencies).
 
 ### API and web site
 
@@ -72,6 +107,8 @@ cd web && npm install && npm run dev       # http://localhost:5173, proxies /api
 | `POST` | `/api/scans` | `{ "target_id": "lab-all" }` → `202 { "id": … }` |
 | `GET` | `/api/scans` | Stored scans, newest first |
 | `GET` | `/api/scans/{id}` | Full JSON report (`202` while still running) |
+| `GET` | `/api/scans/{id}/report.pdf` | Printable PDF |
+| `GET` | `/api/scans/{old}/diff/{new}` | What changed between two stored scans |
 | `GET` | `/api/scans/{id}/events` | Server-Sent Events: `started`, `progress`, `port_open`, `port_details`, `done` |
 
 Import CLI reports so the dashboard has data without scanning: `scanly-api import report.json`.
@@ -117,7 +154,8 @@ Loopback has no network latency, so expect closed ports on a LAN to be bounded b
 
 * The API accepts a target **id**, never an address. The server maps ids to its own lab containers.
 * One scan per visitor per cooldown window, and a global cap on concurrent scans.
-* The lab compose file binds every vulnerable container to `127.0.0.1`.
+* The public API only runs connect scans: SYN and UDP are CLI-only.
+* The lab compose file binds every vulnerable container to `127.0.0.1` (including the DNS service on UDP 53).
 
 ## Development
 
@@ -130,7 +168,7 @@ Detection is unit tested against fake servers and recorded NVD payloads, so the 
 
 ## Roadmap
 
-SYN scan (`pnet`), UDP scan, OS detection from TTL/window size, diffing two scans, PDF export, WebAssembly report parser.
+WebAssembly report parser, HTTP security-header and TLS audit mode, SYN scan on macOS via BPF.
 
 ## License
 
