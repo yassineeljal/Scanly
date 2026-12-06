@@ -85,6 +85,23 @@ pub fn well_known_name(port: u16) -> Option<&'static str> {
     })
 }
 
+pub fn well_known_udp_name(port: u16) -> Option<&'static str> {
+    Some(match port {
+        53 => "domain",
+        67 | 68 => "dhcp",
+        69 => "tftp",
+        123 => "ntp",
+        137 => "netbios-ns",
+        161 => "snmp",
+        500 => "isakmp",
+        514 => "syslog",
+        1900 => "upnp",
+        5353 => "mdns",
+        11211 => "memcached",
+        _ => return None,
+    })
+}
+
 /// Identifies the service behind `port` from its raw banner. Always returns
 /// something for well-known ports, so the report is never empty-handed.
 pub fn identify(port: u16, banner: Option<&[u8]>) -> Option<Service> {

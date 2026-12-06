@@ -11,6 +11,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use scanly_core::diff::{self, ScanDiff};
 use scanly_core::report::{PortReport, Report, Severity};
 use scanly_core::target::{self, DEFAULT_PORTS};
+use scanly_core::udp;
 use scanly_core::{CveClient, Event, ScanConfig, ScanRequest};
 
 const LEGAL: &str = "Only scan machines you own or have written permission to test.";
@@ -55,6 +56,12 @@ struct ScanArgs {
     /// Ports: `22,80,443`, `1-1024` or a mix.
     #[arg(short, long, default_value = DEFAULT_PORTS)]
     ports: String,
+    /// Also scan UDP. Optional port list; defaults to common UDP services.
+    #[arg(short, long, num_args = 0..=1, default_missing_value = udp::DEFAULT_UDP_PORTS, value_name = "PORTS")]
+    udp: Option<String>,
+    /// Skip the TCP scan (use with --udp).
+    #[arg(long, requires = "udp")]
+    no_tcp: bool,
     /// Maximum simultaneous connections.
     #[arg(short, long, default_value_t = 500)]
     concurrency: usize,
@@ -101,11 +108,16 @@ async fn main() -> Result<()> {
 }
 
 async fn scan(args: ScanArgs) -> Result<()> {
-    let ports = target::parse_ports(&args.ports)?;
+    let ports = if args.no_tcp { Vec::new() } else { target::parse_ports(&args.ports)? };
+    let udp_ports = args.udp.as_deref().map(target::parse_ports).transpose()?.unwrap_or_default();
     let targets = target::resolve_targets(&args.target).await?;
 
-    let config = ScanConfig { concurrency: args.concurrency, connect_timeout: Duration::from_millis(args.timeout) }
-        .fit_to_fd_limit();
+    let config = ScanConfig {
+        concurrency: args.concurrency,
+        connect_timeout: Duration::from_millis(args.timeout),
+        ..Default::default()
+    }
+    .fit_to_fd_limit();
     if config.concurrency < args.concurrency {
         eprintln!("note: concurrency lowered to {} (open-file limit)", config.concurrency);
     }
@@ -123,8 +135,13 @@ async fn scan(args: ScanArgs) -> Result<()> {
     let req = ScanRequest {
         target_label: args.target.clone(),
         targets,
-        ports_label: args.ports.clone(),
+        ports_label: match (&args.udp, args.no_tcp) {
+            (Some(u), true) => format!("udp:{u}"),
+            (Some(u), false) => format!("{} + udp:{u}", args.ports),
+            (None, _) => args.ports.clone(),
+        },
         ports,
+        udp_ports,
         config,
         detect_services: !args.no_services,
     };
@@ -204,7 +221,7 @@ fn print_report(report: &Report, details: bool) {
         table
             .load_style(UTF8_FULL_CONDENSED)
             .set_content_arrangement(ContentArrangement::Dynamic)
-            .set_header(["PORT", "SERVICE", "PRODUCT", "VERSION", "CVEs", "TOP RISK"]);
+            .set_header(["PORT", "STATE", "SERVICE", "PRODUCT", "VERSION", "CVEs", "TOP RISK"]);
         for p in &host.ports {
             table.add_row(port_row(p));
         }
@@ -230,8 +247,9 @@ fn print_report(report: &Report, details: bool) {
 
     let s = &report.summary;
     println!(
-        "{} open port(s) on {} host(s) · {} CVE(s): {} critical, {} high, {} medium, {} low",
-        s.open_ports, s.hosts_with_open_ports, s.vulnerabilities, s.by_severity.critical, s.by_severity.high,
+        "{} open port(s) on {} host(s){} · {} CVE(s): {} critical, {} high, {} medium, {} low",
+        s.open_ports, s.hosts_with_open_ports,
+        if s.open_filtered_ports > 0 { format!(" (+{} open|filtered)", s.open_filtered_ports) } else { String::new() }, s.vulnerabilities, s.by_severity.critical, s.by_severity.high,
         s.by_severity.medium, s.by_severity.low
     );
 }
@@ -244,6 +262,7 @@ fn port_row(p: &PortReport) -> Vec<Cell> {
     };
     vec![
         Cell::new(format!("{}/{}", p.port, p.protocol)),
+        Cell::new(&p.state),
         Cell::new(svc.map_or("unknown", |s| s.name.as_str())),
         Cell::new(svc.and_then(|s| s.product.as_deref()).unwrap_or("-")),
         Cell::new(svc.and_then(|s| s.version.as_deref()).unwrap_or("-")),

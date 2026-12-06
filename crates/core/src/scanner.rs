@@ -10,11 +10,19 @@ pub struct ScanConfig {
     /// Maximum simultaneous connection attempts.
     pub concurrency: usize,
     pub connect_timeout: Duration,
+    /// UDP is probed far more gently: hosts rate-limit the ICMP replies that signal closed ports.
+    pub udp_concurrency: usize,
+    pub udp_timeout: Duration,
 }
 
 impl Default for ScanConfig {
     fn default() -> Self {
-        Self { concurrency: 500, connect_timeout: Duration::from_millis(800) }
+        Self {
+            concurrency: 500,
+            connect_timeout: Duration::from_millis(800),
+            udp_concurrency: 64,
+            udp_timeout: Duration::from_millis(1200),
+        }
     }
 }
 

@@ -11,6 +11,7 @@ pub mod pdf;
 pub mod report;
 pub mod scanner;
 pub mod target;
+pub mod udp;
 
 pub use cve::CveClient;
 pub use engine::{Event, ScanRequest, run};

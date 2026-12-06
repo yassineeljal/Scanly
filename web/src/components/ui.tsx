@@ -34,7 +34,12 @@ export function PortsTable({ ports, reportId }: { ports: PortReport[]; reportId?
                 <td className="mono">
                   {reportId ? <Link to={`/report/${reportId}#port-${p.port}-${p.protocol}`}>{p.port}/{p.protocol}</Link> : `${p.port}/${p.protocol}`}
                 </td>
-                <td>{p.service?.name ?? '-'}</td>
+                <td>
+                  {p.service?.name ?? '-'}
+                  {p.state && p.state !== 'open' && (
+                    <span className="badge state" style={{ ['--c' as string]: '#94a3b8' }}>{p.state}</span>
+                  )}
+                </td>
                 <td className="mono">{p.service?.product ? productLabel(p) : (p.service?.version ?? '-')}</td>
                 <td className="mono">{p.vulnerabilities.length}</td>
                 <td>{top ? <SeverityBadge severity={top} /> : '-'}</td>

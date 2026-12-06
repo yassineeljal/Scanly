@@ -22,3 +22,9 @@ services:
   ftp:
     build: ./ftp
     ports: ["127.0.0.1:2121:21"]
+
+  dns:
+    image: coredns/coredns:1.8.0
+    command: ["-conf", "/Corefile"]
+    volumes: ["./dns/Corefile:/Corefile:ro"]
+    ports: ["127.0.0.1:53:53/udp"]

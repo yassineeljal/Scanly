@@ -230,6 +230,7 @@ async fn start_scan(
         target_label: target.label.clone(),
         ports,
         ports_label: target.ports.clone(),
+        udp_ports: vec![],
         config: ScanConfig { concurrency: API_CONCURRENCY, ..Default::default() }.fit_to_fd_limit(),
         detect_services: true,
     };

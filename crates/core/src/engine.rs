@@ -10,7 +10,8 @@ use time::OffsetDateTime;
 use crate::banner;
 use crate::cve::CveClient;
 use crate::fingerprint;
-use crate::report::{HostReport, PortReport, Report};
+use crate::report::{HostReport, PortReport, Report, STATE_OPEN, STATE_OPEN_FILTERED};
+use crate::udp::{self, UdpState};
 use crate::scanner::{self, ScanConfig};
 
 /// How many open ports are fingerprinted at the same time.
@@ -23,6 +24,8 @@ pub struct ScanRequest {
     pub target_label: String,
     pub ports: Vec<u16>,
     pub ports_label: String,
+    /// UDP ports to probe after the TCP scan; empty disables UDP.
+    pub udp_ports: Vec<u16>,
     pub config: ScanConfig,
     pub detect_services: bool,
 }
@@ -43,7 +46,8 @@ pub async fn run(req: ScanRequest, cve: Option<Arc<CveClient>>, mut on_event: im
     let started_at = OffsetDateTime::now_utc();
     let clock = Instant::now();
 
-    let total = req.targets.len() * req.ports.len();
+    let tcp_total = req.targets.len() * req.ports.len();
+    let total = tcp_total + req.targets.len() * req.udp_ports.len();
     on_event(Event::Started { probes: total });
 
     let step = (total / 200).max(1);
@@ -64,6 +68,40 @@ pub async fn run(req: ScanRequest, cve: Option<Arc<CveClient>>, mut on_event: im
     .await;
 
     let mut hosts: BTreeMap<IpAddr, Vec<PortReport>> = BTreeMap::new();
+
+    if !req.udp_ports.is_empty() {
+        let hits = udp::scan_udp(&req.targets, &req.udp_ports, req.config.udp_concurrency, req.config.udp_timeout, |probe| {
+            done += 1;
+            if done.is_multiple_of(step) || done == total {
+                on_event(Event::Progress { done, total });
+            }
+            let _ = probe;
+        })
+        .await;
+        for hit in hits {
+            let (state, banner) = match &hit.state {
+                UdpState::Open(reply) => (STATE_OPEN, Some(banner::sanitize(reply)).filter(|b| !b.is_empty())),
+                _ => (STATE_OPEN_FILTERED, None),
+            };
+            let report = PortReport {
+                port: hit.addr.port(),
+                protocol: "udp".into(),
+                state: state.into(),
+                banner,
+                service: fingerprint::well_known_udp_name(hit.addr.port())
+                    .map(|n| fingerprint::Service { name: n.into(), product: None, version: None, cpe: None }),
+                vulnerabilities: Vec::new(),
+                lookup_error: None,
+            };
+            let ip = hit.addr.ip().to_string();
+            if state == STATE_OPEN {
+                on_event(Event::PortOpen { ip: ip.clone(), port: report.port, protocol: "udp".into() });
+            }
+            on_event(Event::PortDetails { ip, details: report.clone() });
+            hosts.entry(hit.addr.ip()).or_default().push(report);
+        }
+    }
+
     let cfg = req.config.clone();
     let detect = req.detect_services;
     let mut details = stream::iter(open)
@@ -135,6 +173,7 @@ mod tests {
                 target_label: "127.0.0.1".into(),
                 ports: vec![port],
                 ports_label: port.to_string(),
+                udp_ports: vec![],
                 config: ScanConfig::default(),
                 detect_services: true,
             },
