@@ -1,0 +1,4 @@
+# Answers every query with the client address: enough for a UDP scan target.
+.:53 {
+    whoami
+}
