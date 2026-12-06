@@ -8,6 +8,7 @@ use clap::{Args, Parser, Subcommand};
 use comfy_table::presets::UTF8_FULL_CONDENSED;
 use comfy_table::{Cell, Color, ContentArrangement, Table};
 use indicatif::{ProgressBar, ProgressStyle};
+use scanly_core::diff::{self, ScanDiff};
 use scanly_core::report::{PortReport, Report, Severity};
 use scanly_core::target::{self, DEFAULT_PORTS};
 use scanly_core::{CveClient, Event, ScanConfig, ScanRequest};
@@ -25,6 +26,19 @@ struct Cli {
 enum Command {
     /// Scan a host, a list of hosts or a CIDR network.
     Scan(ScanArgs),
+    /// Compare two JSON reports. Exits with status 2 when something new and risky appeared.
+    Diff(DiffArgs),
+}
+
+#[derive(Args)]
+struct DiffArgs {
+    /// Older report.
+    old: PathBuf,
+    /// Newer report.
+    new: PathBuf,
+    /// Print the diff as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Args)]
@@ -71,6 +85,7 @@ async fn main() -> Result<()> {
         .init();
     match Cli::parse().command {
         Command::Scan(args) => scan(args).await,
+        Command::Diff(args) => diff_reports(args),
     }
 }
 
@@ -215,4 +230,53 @@ fn port_row(p: &PortReport) -> Vec<Cell> {
         Cell::new(p.vulnerabilities.len()),
         risk,
     ]
+}
+
+fn load_report(path: &PathBuf) -> Result<Report> {
+    let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+}
+
+fn diff_reports(args: DiffArgs) -> Result<()> {
+    let d = diff::diff(&load_report(&args.old)?, &load_report(&args.new)?);
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&d)?);
+    } else {
+        print_diff(&d);
+    }
+    if d.alert {
+        std::process::exit(2);
+    }
+    Ok(())
+}
+
+fn print_diff(d: &ScanDiff) {
+    println!("Scanly diff: {} -> {}", d.old_target, d.new_target);
+    if !d.same_scope {
+        println!("warning: the two scans do not cover the same target and ports, the diff may be misleading");
+    }
+    let section = |title: &str, lines: Vec<String>| {
+        if !lines.is_empty() {
+            println!("\n{title}");
+            lines.iter().for_each(|l| println!("  {l}"));
+        }
+    };
+    let port = |p: &diff::PortRef| format!("{}:{}/{}  {}", p.ip, p.port, p.protocol, p.service);
+    section("NEW OPEN PORTS", d.opened.iter().map(port).collect());
+    section("CLOSED PORTS", d.closed.iter().map(port).collect());
+    section(
+        "SERVICE CHANGES",
+        d.changed.iter().map(|c| format!("{}:{}/{}  {} -> {}", c.ip, c.port, c.protocol, c.from, c.to)).collect(),
+    );
+    let vuln = |v: &diff::VulnChange| {
+        format!("{}:{}/{}  {}  {}", v.ip, v.port, v.protocol, v.id, v.severity.as_str())
+    };
+    section("NEW CVEs", d.new_vulns.iter().map(vuln).collect());
+    section("RESOLVED CVEs", d.resolved_vulns.iter().map(vuln).collect());
+    if d.opened.is_empty() && d.closed.is_empty() && d.changed.is_empty() && d.new_vulns.is_empty() && d.resolved_vulns.is_empty() {
+        println!("\nNo changes.");
+    }
+    if d.alert {
+        println!("\nALERT: new open port or new high/critical CVE.");
+    }
 }

@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react'
 import { Route, Routes } from 'react-router-dom'
 import Layout from './components/Layout'
 import About from './pages/About'
+import Compare from './pages/Compare'
 import Demo from './pages/Demo'
 import Home from './pages/Home'
 import How from './pages/How'
@@ -17,6 +18,7 @@ export default function App() {
         <Route index element={<Home />} />
         <Route path="demo" element={<Demo />} />
         <Route path="dashboard" element={<Suspense fallback={null}><Dashboard /></Suspense>} />
+        <Route path="compare" element={<Compare />} />
         <Route path="report/:id" element={<ReportPage />} />
         <Route path="how-it-works" element={<How />} />
         <Route path="about" element={<About />} />

@@ -3,6 +3,7 @@
 
 pub mod banner;
 pub mod cve;
+pub mod diff;
 pub mod engine;
 pub mod error;
 pub mod fingerprint;

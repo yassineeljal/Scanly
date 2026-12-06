@@ -5,6 +5,7 @@ const links: [string, Key][] = [
   ['/', 'nav.home'],
   ['/demo', 'nav.demo'],
   ['/dashboard', 'nav.dashboard'],
+  ['/compare', 'nav.compare'],
   ['/how-it-works', 'nav.how'],
   ['/about', 'nav.about'],
 ]

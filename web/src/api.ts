@@ -1,4 +1,4 @@
-import type { LabTarget, Report, ScanSummary } from './types'
+import type { LabTarget, Report, ScanDiff, ScanSummary } from './types'
 
 export const API = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 
@@ -37,3 +37,4 @@ export const startScan = (targetId: string) =>
     body: JSON.stringify({ target_id: targetId }),
   })
 export const eventsUrl = (id: string) => `${API}/api/scans/${id}/events`
+export const getDiff = (oldId: string, newId: string) => request<ScanDiff>(`/api/scans/${oldId}/diff/${newId}`)

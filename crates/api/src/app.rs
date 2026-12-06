@@ -88,6 +88,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/scans", get(list_scans).post(start_scan))
         .route("/api/scans/{id}", get(get_scan))
         .route("/api/scans/{id}/events", get(scan_events))
+        .route("/api/scans/{old}/diff/{new}", get(diff_scans))
         .with_state(state)
 }
 
@@ -135,6 +136,19 @@ async fn get_scan(State(s): State<AppState>, Path(id): Path<String>) -> ApiResul
         return Ok((StatusCode::ACCEPTED, Json(json!({ "id": id, "status": "running" }))).into_response());
     }
     Err(ApiError::new(StatusCode::NOT_FOUND, "scan not found"))
+}
+
+async fn load_report(s: &AppState, id: &str) -> ApiResult<scanly_core::Report> {
+    let text = store::get(&s.0.pool, id)
+        .await
+        .map_err(ApiError::internal)?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "scan not found"))?;
+    serde_json::from_str(&text).map_err(ApiError::internal)
+}
+
+async fn diff_scans(State(s): State<AppState>, Path((old, new)): Path<(String, String)>) -> ApiResult<impl IntoResponse> {
+    let (old, new) = (load_report(&s, &old).await?, load_report(&s, &new).await?);
+    Ok(Json(scanly_core::diff::diff(&old, &new)))
 }
 
 #[derive(Deserialize)]
@@ -369,6 +383,40 @@ mod tests {
         assert_eq!(body_json(resp).await.as_array().unwrap().len(), 1);
 
         let resp = app.oneshot(req("GET", "/api/scans/nope", None)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn diff_endpoint_compares_two_stored_reports() {
+        use scanly_core::report::{HostReport, PortReport, Report, STATE_OPEN};
+        let (app, pool) = test_app(Duration::ZERO).await;
+        let port = |n| PortReport {
+            port: n,
+            protocol: "tcp".into(),
+            state: STATE_OPEN.into(),
+            banner: None,
+            service: None,
+            vulnerabilities: vec![],
+            lookup_error: None,
+        };
+        for (id, ports) in [("a", vec![port(22)]), ("b", vec![port(22), port(80)])] {
+            let mut r = Report::new(
+                "t",
+                "1-100",
+                time::OffsetDateTime::UNIX_EPOCH,
+                1,
+                vec![HostReport { ip: "10.0.0.1".into(), os: None, ports }],
+            );
+            r.id = Some(id.into());
+            store::insert(&pool, None, &r).await.unwrap();
+        }
+        let resp = app.clone().oneshot(req("GET", "/api/scans/a/diff/b", None)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let v = body_json(resp).await;
+        assert_eq!(v["alert"], true);
+        assert_eq!(v["opened"][0]["port"], 80);
+
+        let resp = app.oneshot(req("GET", "/api/scans/a/diff/zzz", None)).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 

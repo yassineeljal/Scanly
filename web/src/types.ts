@@ -85,3 +85,32 @@ export type ScanEvent =
   | { type: 'progress'; done: number; total: number }
   | { type: 'port_open'; ip: string; port: number; protocol?: string }
   | { type: 'port_details'; ip: string; details: PortReport }
+
+export interface PortRef {
+  ip: string
+  port: number
+  protocol: string
+  service: string
+}
+
+export interface VulnChange {
+  ip: string
+  port: number
+  protocol: string
+  id: string
+  score: number | null
+  severity: Severity
+}
+
+// Mirrors crates/core/src/diff.rs
+export interface ScanDiff {
+  old_target: string
+  new_target: string
+  same_scope: boolean
+  opened: PortRef[]
+  closed: PortRef[]
+  changed: { ip: string; port: number; protocol: string; from: string; to: string }[]
+  new_vulns: VulnChange[]
+  resolved_vulns: VulnChange[]
+  alert: boolean
+}
