@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
-import { getReport, getScans } from '../api'
+import { getReport, getScans, pdfUrl } from '../api'
 import { SEVERITY_COLOR, SEVERITY_ORDER, useDuration } from '../components/severity'
 import { PortsTable } from '../components/ui'
 import { useI18n } from '../i18n'
@@ -66,6 +66,7 @@ export default function Dashboard() {
           </select>
         </label>
         {current && <Link className="btn" to={`/report/${current.id}`}>{t('dash.fullReport')}</Link>}
+        {current?.id && <a className="btn" href={pdfUrl(current.id)} download>{t('report.pdf')}</a>}
       </div>
 
       {current && (

@@ -7,6 +7,7 @@ pub mod diff;
 pub mod engine;
 pub mod error;
 pub mod fingerprint;
+pub mod pdf;
 pub mod report;
 pub mod scanner;
 pub mod target;

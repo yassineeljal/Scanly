@@ -101,6 +101,7 @@ const en = {
   'report.score': 'CVSS',
   'report.nvd': 'NVD entry',
   'report.loading': 'Loading…',
+  'report.pdf': 'Download PDF',
 
   'how.title': 'How it works',
   'how.lead': 'One engine, three front ends. The CLI and the API only call the core crate.',
@@ -241,6 +242,7 @@ const fr: Record<Key, string> = {
   'report.score': 'CVSS',
   'report.nvd': 'Fiche NVD',
   'report.loading': 'Chargement…',
+  'report.pdf': 'Télécharger le PDF',
 
   'how.title': 'Comment ça marche',
   'how.lead': 'Un seul moteur, trois façades. La CLI et l\'API ne font qu\'appeler la crate core.',

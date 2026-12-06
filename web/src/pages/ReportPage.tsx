@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { getReport } from '../api'
+import { getReport, pdfUrl } from '../api'
 import { productLabel, useDuration } from '../components/severity'
 import { SeverityBadge } from '../components/ui'
 import { useI18n } from '../i18n'
@@ -37,7 +37,10 @@ export default function ReportPage() {
 
   return (
     <section className="page">
-      <h1>{t('report.title')}</h1>
+      <div className="title-row">
+        <h1>{t('report.title')}</h1>
+        <a className="btn" href={pdfUrl(report.id ?? id)} download>{t('report.pdf')}</a>
+      </div>
       <dl className="meta">
         <div><dt>{t('report.target')}</dt><dd>{report.target}</dd></div>
         <div><dt>{t('report.ports')}</dt><dd className="mono">{report.ports}</dd></div>

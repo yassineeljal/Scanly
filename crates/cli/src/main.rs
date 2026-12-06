@@ -28,6 +28,13 @@ enum Command {
     Scan(ScanArgs),
     /// Compare two JSON reports. Exits with status 2 when something new and risky appeared.
     Diff(DiffArgs),
+    /// Render a JSON report as a printable PDF.
+    Pdf {
+        /// JSON report written by `scanly scan -o`.
+        input: PathBuf,
+        /// PDF file to write.
+        output: PathBuf,
+    },
 }
 
 #[derive(Args)]
@@ -63,6 +70,9 @@ struct ScanArgs {
     /// Write the JSON report to this file.
     #[arg(short, long)]
     output: Option<PathBuf>,
+    /// Also write a printable PDF report to this file.
+    #[arg(long)]
+    pdf: Option<PathBuf>,
     /// Print the JSON report on stdout instead of tables.
     #[arg(long)]
     json: bool,
@@ -86,6 +96,7 @@ async fn main() -> Result<()> {
     match Cli::parse().command {
         Command::Scan(args) => scan(args).await,
         Command::Diff(args) => diff_reports(args),
+        Command::Pdf { input, output } => write_pdf(&load_report(&input)?, &output),
     }
 }
 
@@ -136,11 +147,20 @@ async fn scan(args: ScanArgs) -> Result<()> {
         tokio::fs::write(path, json).await.with_context(|| format!("writing {}", path.display()))?;
         eprintln!("report written to {}", path.display());
     }
+    if let Some(path) = &args.pdf {
+        write_pdf(&report, path)?;
+    }
     if args.json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         print_report(&report, args.details);
     }
+    Ok(())
+}
+
+fn write_pdf(report: &Report, path: &PathBuf) -> Result<()> {
+    std::fs::write(path, scanly_core::pdf::render(report)).with_context(|| format!("writing {}", path.display()))?;
+    eprintln!("PDF written to {}", path.display());
     Ok(())
 }
 

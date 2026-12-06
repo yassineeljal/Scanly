@@ -145,3 +145,5 @@ tr:last-child td { border-bottom: 0; }
 .diff b { color: var(--c); }
 .alert { padding: 0.7rem 1rem; border-radius: 10px; background: rgba(244, 63, 94, 0.12); border: 1px solid rgba(244, 63, 94, 0.4); color: #fda4af; font-weight: 600; }
 .okay { padding: 0.7rem 1rem; border-radius: 10px; background: rgba(74, 222, 128, 0.1); border: 1px solid rgba(74, 222, 128, 0.35); color: #86efac; font-weight: 600; }
+
+.title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }

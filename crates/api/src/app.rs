@@ -89,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/scans/{id}", get(get_scan))
         .route("/api/scans/{id}/events", get(scan_events))
         .route("/api/scans/{old}/diff/{new}", get(diff_scans))
+        .route("/api/scans/{id}/report.pdf", get(scan_pdf))
         .with_state(state)
 }
 
@@ -144,6 +145,21 @@ async fn load_report(s: &AppState, id: &str) -> ApiResult<scanly_core::Report> {
         .map_err(ApiError::internal)?
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "scan not found"))?;
     serde_json::from_str(&text).map_err(ApiError::internal)
+}
+
+async fn scan_pdf(State(s): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let report = load_report(&s, &id).await?;
+    let pdf = scanly_core::pdf::render(&report);
+    // The id is a UUID we generated, but never trust a path segment in a header.
+    let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(36).collect();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/pdf".to_owned()),
+            (header::CONTENT_DISPOSITION, format!("attachment; filename=\"scanly-{safe}.pdf\"")),
+        ],
+        pdf,
+    )
+        .into_response())
 }
 
 async fn diff_scans(State(s): State<AppState>, Path((old, new)): Path<(String, String)>) -> ApiResult<impl IntoResponse> {
@@ -416,7 +432,15 @@ mod tests {
         assert_eq!(v["alert"], true);
         assert_eq!(v["opened"][0]["port"], 80);
 
-        let resp = app.oneshot(req("GET", "/api/scans/a/diff/zzz", None)).await.unwrap();
+        let resp = app.clone().oneshot(req("GET", "/api/scans/a/diff/zzz", None)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+
+        let resp = app.clone().oneshot(req("GET", "/api/scans/a/report.pdf", None)).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers()[header::CONTENT_TYPE], "application/pdf");
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+        let resp = app.oneshot(req("GET", "/api/scans/nope/report.pdf", None)).await.unwrap();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 

@@ -38,3 +38,4 @@ export const startScan = (targetId: string) =>
   })
 export const eventsUrl = (id: string) => `${API}/api/scans/${id}/events`
 export const getDiff = (oldId: string, newId: string) => request<ScanDiff>(`/api/scans/${oldId}/diff/${newId}`)
+export const pdfUrl = (id: string) => `${API}/api/scans/${id}/report.pdf`
